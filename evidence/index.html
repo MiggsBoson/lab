@@ -518,6 +518,10 @@ table.case td.n { text-align: right; font-family: var(--font-mono); white-space:
           <div class="actions"><button type="button" class="btn ghost" id="k-add">Add item</button><span class="toast" id="t-case"></span></div>
         </fieldset>
         <p class="hint small muted">Items also arrive from the other modules' “Add to case” buttons.</p>
+        <fieldset><legend>Or load a case file</legend>
+          <div class="field"><label for="k-file">A case file (JSON), in the same format as Evidence Lab's command line</label><input id="k-file" type="file" accept=".json,application/json"></div>
+          <span class="toast" id="t-file"></span>
+        </fieldset>
       </form>
       <div class="panel" aria-live="polite">
         <div class="table-wrap"><table class="case"><thead><tr><th>Item</th><th style="text-align:right">LR</th><th style="text-align:right">Bans</th><th></th></tr></thead><tbody id="k-rows"></tbody></table></div>
@@ -1234,6 +1238,32 @@ $("k-add").addEventListener("click", () => {
   const lr = parseNum($("k-lr").value), name = $("k-name").value.trim() || "Reported likelihood ratio";
   if (!(lr > 0)) { $("t-case").textContent = "Enter a likelihood ratio above 0, e.g. 50 or 1/4."; return; }
   caseItems.push({ name, lr }); $("k-name").value = ""; $("k-lr").value = ""; $("t-case").textContent = `Added “${name}”.`; caseRender();
+});
+// A case file uses the command line's format: {"prior": {"population": N}, "items": [{"type": "lr" | "measurement" | "transfer" | "dna", ...}]}.
+// Each item is recomputed here with the same engine, so the browser and the command line agree.
+$("k-file").addEventListener("change", async (ev) => {
+  const file = ev.target.files[0]; if (!file) return;
+  try {
+    const spec = JSON.parse(await file.text()), items = [];
+    for (const it of spec.items || []) {
+      const n = (k) => parseNum(it[k]), has = (k) => it[k] != null && it[k] !== "";
+      let lr;
+      if (it.type === "lr") lr = n("lr");
+      else if (it.type === "measurement") lr = !has("delta") && has("control_mean")
+        ? E.lrDensity(n("x"), n("control_mean"), n("control_sd"), n("pop_mean"), n("pop_sd")).lr
+        : E.lrInterval(n("x"), n("delta"), n("pop_mean"), n("pop_sd"), has("control_mean") ? n("control_mean") : null, has("control_sd") ? n("control_sd") : null).lr;
+      else if (it.type === "transfer") lr = E.lrTransfer(n("t0"), n("tn"), n("b0"), n("bn"), n("p"), has("pc") ? n("pc") : 1).lr;
+      else if (it.type === "dna") lr = E.lrDna(it.loci.map((l) => l.map(Number)), has("theta") ? n("theta") : 0).lr;
+      if (!(lr > 0)) throw new Error(`can't read the item “${it.name || it.type}”`);
+      items.push({ name: it.name || it.type, lr });
+    }
+    caseItems = items;
+    if (spec.prior && spec.prior.population) $("k-pop").value = spec.prior.population;
+    else if (spec.prior && spec.prior.odds) $("k-pop").value = Math.round(1 + 1 / parseNum(spec.prior.odds));
+    caseRender();
+    $("t-file").textContent = `Loaded ${items.length} item${items.length === 1 ? "" : "s"} from ${file.name}.`;
+  } catch (err) { $("t-file").textContent = `Couldn't load that file: ${err.message}`; }
+  ev.target.value = "";
 });
 bindAll("f-case", caseRender);
 document.querySelectorAll("[data-add]").forEach((b) => b.addEventListener("click", () => {
